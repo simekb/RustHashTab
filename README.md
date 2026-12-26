@@ -60,6 +60,8 @@ Linux 上交叉编译（需要 mingw-w64；发布的 zip 就是这样构建的�
     rustup target add x86_64-pc-windows-gnu
     cargo build --release -p rusthashtab -p rusthashtab_shell --target x86_64-pc-windows-gnu
 
+发布：改 `Cargo.toml` 与 `app/res/version.rc` 的版本号并推送，然后在 GitHub 的 Actions → 发布 → Run workflow 点一次。
+
 测试核心逻辑（任何系统）：`cargo test`。
 不想反复重启资源管理器时，安装后用 `cargo run -p rusthashtab_shell --example host -- 文件路径` 单独显示属性页，加 `--loop` 可反复开关检查泄漏。
 解析器的模糊测试可以加长：`FUZZ_ROUNDS=3000 cargo test --release never_panic`。依赖漏洞用 `cargo audit` 检查。
