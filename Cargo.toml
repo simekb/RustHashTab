@@ -1,0 +1,19 @@
+[workspace]
+members = ["core", "app", "shell"]
+default-members = ["core"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+# 保留 unwind：DLL 边界靠 catch_unwind 拦住 panic，避免带崩资源管理器。
+panic = "unwind"
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 3
