@@ -3,6 +3,7 @@ use crate::algos::{self, Id, ALL};
 use crate::hex;
 use crate::job::{display_name, FileResult, Selection};
 use std::path::Path;
+use std::time::SystemTime;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
@@ -21,6 +22,8 @@ pub struct Style {
     /// 在每行前加 corz 风格的算法注释。
     pub dot_hash: bool,
     pub banner: bool,
+    /// 把修改时间写成 corz 的 "2010.07.28@13.45:52"（本地时间，需要系统时区）。
+    pub timestamp: fn(SystemTime) -> String,
 }
 
 impl Format {
@@ -97,7 +100,7 @@ pub fn export(format: Format, files: &[FileResult], directory: Option<&Path>, st
     let mut style = style.clone();
     if format == Format::DotHash {
         // corz 要求的固定写法。
-        style = Style { uppercase: false, lf: false, double_space: false, forward_slashes: false, dot_hash: true, banner: style.banner };
+        style = Style { uppercase: false, lf: false, double_space: false, forward_slashes: false, dot_hash: true, ..style };
     }
     let end = if style.lf { "\n" } else { "\r\n" };
     let mut out = String::new();
@@ -119,9 +122,10 @@ pub fn export(format: Format, files: &[FileResult], directory: Option<&Path>, st
             Format::DotHash => file.digests.ids().collect(),
         };
         for id in ids {
-            if style.dot_hash {
+            // 不知道修改时间就不写注释，不能编一个。
+            if let Some(modified) = file.modified.filter(|_| style.dot_hash) {
                 let algorithm = ALL[id].name.replace('-', "").to_lowercase();
-                out += &format!("#{algorithm}#{}#1970.01.01@00.00:00{end}", name_of(file, directory, false));
+                out += &format!("#{algorithm}#{}#{}{end}", name_of(file, directory, false), (style.timestamp)(modified));
             }
             out += &line(file, id, &name, &style);
             out += end;

@@ -10,6 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 pub type Selection = [bool; COUNT];
 
@@ -79,6 +80,8 @@ pub struct FileResult {
     /// 相对于 [`Report::base`] 的显示名。
     pub name: String,
     pub path: PathBuf,
+    /// 修改时间，写进 corz 风格的注释。
+    pub modified: Option<SystemTime>,
     pub error: Option<String>,
     pub digests: Digests,
     pub expected: Vec<Expected>,
@@ -103,6 +106,7 @@ pub struct Report {
 struct Entry {
     path: PathBuf,
     size: u64,
+    modified: Option<SystemTime>,
     error: Option<String>,
     expected: Vec<Expected>,
     digests: Digests,
@@ -110,7 +114,7 @@ struct Entry {
 
 impl Entry {
     fn new(path: PathBuf) -> Self {
-        Self { path, size: 0, error: None, expected: Vec::new(), digests: Digests::default() }
+        Self { path, size: 0, modified: None, error: None, expected: Vec::new(), digests: Digests::default() }
     }
 }
 
@@ -312,7 +316,7 @@ fn walk(directory: &Path, entries: &mut Vec<Entry>, limit: usize, progress: &Pro
             };
             match item.metadata() {
                 Ok(meta) if meta.is_dir() => stack.push(item.path()),
-                Ok(meta) if meta.is_file() => entries.push(Entry { size: meta.len(), ..Entry::new(item.path()) }),
+                Ok(meta) if meta.is_file() => entries.push(Entry { size: meta.len(), modified: meta.modified().ok(), ..Entry::new(item.path()) }),
                 Ok(_) => {}
                 Err(e) => entries.push(failed(&item.path(), &e)),
             }
@@ -334,7 +338,7 @@ fn common_directory(paths: &[PathBuf]) -> Option<PathBuf> {
 
 fn stat(path: &Path, entry: &mut Entry) {
     match fs::metadata(path) {
-        Ok(meta) if meta.is_file() => entry.size = meta.len(),
+        Ok(meta) if meta.is_file() => (entry.size, entry.modified) = (meta.len(), meta.modified().ok()),
         Ok(_) => entry.error = Some("不是普通文件".into()),
         Err(e) => entry.error = Some(describe(&e)),
     }
@@ -637,7 +641,7 @@ pub fn run(paths: &[PathBuf], options: &Options, selection: Selection, progress:
         .map(|e| {
             // 出错的文件没有结果，自然是未核对。
             let Verification { matched, mismatched, verdict } = verify(&e.digests, &e.expected);
-            FileResult { name: display_name(&e.path, base.as_deref()), path: e.path, error: e.error, digests: e.digests, expected: e.expected, matched, mismatched, verdict }
+            FileResult { name: display_name(&e.path, base.as_deref()), path: e.path, modified: e.modified, error: e.error, digests: e.digests, expected: e.expected, matched, mismatched, verdict }
         })
         .collect();
     Report { files, algorithms, from_sumfile, skipped, too_many, base }
@@ -688,7 +692,7 @@ mod tests {
         hex(file.digests.get(by_name(name).unwrap()).unwrap(), false)
     }
 
-    const STYLE: Style = Style { uppercase: true, lf: true, double_space: false, forward_slashes: true, dot_hash: true, banner: true };
+    const STYLE: Style = Style { uppercase: true, lf: true, double_space: false, forward_slashes: true, dot_hash: true, banner: true, timestamp: |t| format!("T{}", t.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()) };
     const HELLO: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
 
     #[test]
@@ -710,6 +714,21 @@ mod tests {
             assert!(check.from_sumfile);
             assert_eq!(check.files.len(), 3, "{format:?}");
             assert!(check.files.iter().all(|f| f.verdict == Verdict::Match), "{format:?}: {:?}", check.files);
+        }
+    }
+
+    #[test]
+    fn dot_hash_comment_has_the_modification_time() {
+        let s = Scratch::new("mtime");
+        let path = s.file("d/a", "hello");
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_234_567_890);
+        File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
+        // 直接选中、遍历文件夹、经校验文件三条路都要带上时间。
+        let sums = s.file("x.sha256", format!("{HELLO}  d/a\n"));
+        for input in [path, s.0.join("d"), sums] {
+            let report = go(&[input], &Options { sumfile_algorithm_only: true, ..Default::default() });
+            let text = export(Format::DotHash, &report.files, None, &STYLE);
+            assert!(text.contains("#T1234567890\r\n"), "{text}");
         }
     }
 

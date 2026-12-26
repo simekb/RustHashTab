@@ -1,5 +1,6 @@
 //! 对 Win32 的薄封装。
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 use windows::core::{w, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::{MultiByteToWideChar, CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
@@ -7,6 +8,7 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::CF_UNICODETEXT;
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::UI::Controls::Dialogs::*;
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus};
@@ -33,6 +35,25 @@ pub fn decode_ansi(data: &[u8]) -> String {
         MultiByteToWideChar(CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), data, Some(&mut wide));
         String::from_utf16_lossy(&wide)
     }
+}
+
+/// corz 注释里的时间，例如 "2010.07.28@13.45:52"。
+pub fn corz_time(time: SystemTime) -> String {
+    // FILETIME 从 1601 年起，单位 100 纳秒。
+    const UNIX_EPOCH_SECONDS: u64 = 11_644_473_600;
+    let since_1601 = time.duration_since(std::time::UNIX_EPOCH - Duration::from_secs(UNIX_EPOCH_SECONDS)).unwrap_or_default();
+    let ticks = since_1601.as_secs() * 10_000_000 + (since_1601.subsec_nanos() / 100) as u64;
+    let file_time = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    unsafe {
+        _ = FileTimeToSystemTime(&file_time, &mut utc);
+        // 按该日期当时的夏令时规则换算，与资源管理器显示的一致。
+        if SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).is_err() {
+            local = utc;
+        }
+    }
+    let t = local;
+    format!("{:04}.{:02}.{:02}@{:02}.{:02}:{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
 }
 
 pub fn send(window: HWND, message: u32, w: usize, l: isize) -> isize {

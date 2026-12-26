@@ -2,6 +2,7 @@
 use hashcore::algos::{by_name, ALL, COUNT, DEFAULTS};
 use hashcore::export::Style;
 use hashcore::job::{Options, Selection};
+use crate::win::corz_time;
 use windows_registry::CURRENT_USER;
 
 pub const KEY: &str = r"Software\RustHashTab";
@@ -94,6 +95,7 @@ impl Settings {
             forward_slashes: self.flags[EXPORT_FORWARD_SLASHES],
             dot_hash: self.flags[EXPORT_DOT_HASH],
             banner: self.flags[EXPORT_BANNER],
+            timestamp: corz_time,
         }
     }
 }
